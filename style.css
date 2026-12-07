@@ -133,6 +133,7 @@ h3 { font-weight: var(--serif-small); color: var(--color-ink); }
 .stock::before { content: ""; position: absolute; inset: 0.875rem; border: var(--rule-hair) solid var(--color-card-edge); pointer-events: none; }
 .stock__top { display: flex; align-items: center; justify-content: space-between; gap: var(--space-lg); margin-bottom: var(--space-xl); }
 .stock__mono { display: block; width: 168px; color: var(--color-ink); filter: drop-shadow(0 1px 0 var(--lit)); opacity: 0.92; }
+.stock__title { margin: 0 0 12px; }
 .stock legend, .stock__title { font-family: var(--font-display); font-size: var(--text-title); color: var(--color-ink); text-shadow: 0 1px 0 var(--lit); }
 
 
