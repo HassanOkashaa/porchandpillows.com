@@ -33,7 +33,7 @@ h3 { font-weight: var(--serif-small); color: var(--color-ink); }
 }
 .btn { position: relative; isolation: isolate; overflow: hidden; }
 .btn::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--btn-wipe, var(--color-ink)); transform: scaleY(0); transform-origin: 50% 100%; transition: transform var(--dur-long) var(--ease-out); }
-.btn:hover { color: var(--btn-wipe-ink, var(--color-on-ink)); }
+.btn.btn:hover { color: var(--btn-wipe-ink, var(--color-on-ink)); }
 .btn:hover::before { transform: scaleY(1); }
 .btn:active { transform: translateY(1px); }
 .btn:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 3px; }
