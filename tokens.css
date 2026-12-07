@@ -1,0 +1,29 @@
+:root {
+  color-scheme: light;
+  --space-3xs: 2px; --space-2xs: 4px; --space-xs: 8px; --space-sm: 12px; --space-md: 16px; --space-lg: 24px; --space-xl: 40px; --space-2xl: 64px; --space-3xl: 96px; --space-4xl: 144px;
+  --text-xs: 0.8125rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lg: 1.25rem; --text-xl: 1.5625rem; --text-2xl: 1.953rem; --text-3xl: 2.441rem;
+  --text-display-s: clamp(2.25rem, 4vw + 0.5rem, 3.75rem); --text-display: clamp(2.75rem, 5vw + 1rem, 5.25rem);
+  --text-section: clamp(2rem, 2.5vw + 1rem, 3.5rem); --text-title: clamp(1.25rem, 0.75vw + 0.875rem, 1.625rem); --text-lead: clamp(1.125rem, 0.35vw + 1rem, 1.375rem);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1); --ease-in: cubic-bezier(0.7, 0, 0.84, 0); --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-micro: 120ms; --dur-short: 220ms; --dur-long: 420ms;
+  --color-error: oklch(52% 0.19 27); --color-success: oklch(50% 0.12 150);
+  --container: 1440px; --gutter: 64px; --gap-columns: 32px; --section-gap-s: 120px; --section-gap: 144px; --section-gap-l: 176px;
+  --z-base: 1; --z-raised: 10; --z-dropdown: 100; --z-sticky: 200; --z-sticky-nav: 300; --z-modal: 400; --z-toast: 500; --z-tooltip: 600;
+  /* brand: Porch & Pillows palette 24, marigold #E5AF52 and ink plum #382238, converted to OKLCH */
+  --color-paper: oklch(96% 0.018 84); --color-paper-2: oklch(93.2% 0.026 82); --color-paper-3: oklch(89.5% 0.032 80);
+  --color-ink: oklch(28.9% 0.049 327); --color-ink-2: oklch(35% 0.042 327); --color-muted: oklch(47% 0.034 327);
+  --color-rule: oklch(84% 0.026 78);
+  --color-accent: oklch(78.6% 0.126 78.7); --color-accent-2: oklch(74% 0.128 74); --color-accent-3: oklch(83.5% 0.112 82);
+  --color-accent-ink: oklch(28.9% 0.049 327); --color-focus: oklch(36% 0.07 327); --color-focus-on-ink: oklch(83.5% 0.112 82);
+  --color-on-ink: oklch(95% 0.022 84); --color-on-ink-2: oklch(84% 0.03 80); --color-rule-on-ink: oklch(44% 0.045 327);
+  --color-card: oklch(98.2% 0.010 86); --color-card-edge: oklch(88% 0.026 80); --color-pencil: oklch(48% 0.03 327);
+  --card-lit: oklch(99.2% 0.006 86); --card-shade: oklch(96.4% 0.014 82); --lit: oklch(99.6% 0.004 85 / 0.9);
+  --scrim-top: oklch(22% 0.04 327 / 0.5); --scrim-foot: oklch(22% 0.04 327 / 0.35); --scrim-close-top: oklch(22% 0.04 327 / 0.35); --scrim-close: oklch(24% 0.045 327 / 0.72);
+  --color-card-on-accent: oklch(28.9% 0.049 327 / 0.22);
+  --press: oklch(28.9% 0.049 327 / 0.06);
+  --font-display: "Baskervville", "Libre Baskerville", Georgia, serif; --font-body: "Hanken Grotesk", system-ui, sans-serif;
+  --font-outlier: var(--font-body);
+  --radius-card: 0; --radius-pill: 3px; --rule-hair: 1px; --rule-head: 1px;
+  --shadow-card: 0 0 0 1px oklch(29% 0.05 327 / 0.05), 0.5px 1px 1px oklch(29% 0.05 327 / 0.08), 3px 8px 14px -6px oklch(29% 0.05 327 / 0.14), 14px 36px 64px -28px oklch(29% 0.05 327 / 0.32);
+  --tracking-display: -0.022em; --tracking-statement: -0.018em; --display-weight: 400; --statement-weight: 400; --serif-small: 400;
+}
