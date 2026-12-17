@@ -3,11 +3,15 @@
 // texture inside soft masks found in the photo: they breathe, give under the pointer, squash when
 // pressed and spring back.
 import * as THREE from 'three';
-import { createStage } from './stage.js';
-import { framing, loadPhoto, samplePixels, blur, packMaps, hsv, createRig, uvAt, FADE_GLSL } from './photo.js';
+import { createStage, loadTexture } from './stage.js';
+import { framing, loadPhoto, createRig, uvAt, FADE_GLSL } from './photo.js';
 
 const PHOTO = new URL('../media/hero.jpg', import.meta.url).href;
-const ANALYSIS_W = 640;
+// Baked from the photo by bake.html. A: marigold warp weight, marigold dome, plum dome.
+// B: plum warp weight, then the marigold and plum hit masks. JSON: each pillow's centre, base, half size.
+const MAPS_A = new URL('./baked/pillows-a.png', import.meta.url).href;
+const MAPS_B = new URL('./baked/pillows-b.png', import.meta.url).href;
+const INFO = new URL('./baked/pillows.json', import.meta.url).href;
 const MARIGOLD = 0, PLUM = 1;
 const HIT = 0.5;                      // mask value that counts as "on the pillow"
 const BREATH = { amp: [0.015, 0.013], rate: [1.25, 1.05], phase: [0, 2.1] }; // own rhythm per pillow
@@ -17,73 +21,17 @@ const SUBSTEP = 1 / 120;
 const TOUCH_HOLD = 0.28;
 const NO_DEPTH = () => 0;
 
-// Regions of this photograph, in uv with v measured from the top (as in the image file).
-const ROI = { marigold: [0.452, 0.33, 0.78, 0.75], plum: [0.6, 0.24, 0.97, 0.73] };
-const inBox = (u, v, [u0, v0, u1, v1]) => u > u0 && u < u1 && v > v0 && v < v1;
-
-// Any background pocket not connected to the image border is a hole inside the pillow: fill it.
-function fillHoles(m, w, h) {
-  const seen = new Uint8Array(w * h), stack = [];
-  const push = (i) => { if (!m[i] && !seen[i]) { seen[i] = 1; stack.push(i); } };
-  for (let x = 0; x < w; x++) { push(x); push((h - 1) * w + x); }
-  for (let y = 0; y < h; y++) { push(y * w); push(y * w + w - 1); }
-  while (stack.length) {
-    const i = stack.pop(), x = i % w;
-    if (x > 0) push(i - 1); if (x < w - 1) push(i + 1); if (i >= w) push(i - w); if (i < w * (h - 1)) push(i + w);
-  }
-  return m.map((v, i) => (v || !seen[i] ? 1 : 0));
-}
-
-// Centre, base and half size of a pillow mask, in uv with v from the bottom (as the shader sees it).
-function shapeOf(m, w, h) {
-  let n = 0, sx = 0, sy = 0, x0 = w, x1 = 0, y0 = h, y1 = 0;
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    if (!m[y * w + x]) continue;
-    n++; sx += x; sy += y; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
-  }
-  const cx = sx / n / w;
-  return {
-    centre: new THREE.Vector2(cx, 1 - sy / n / h),
-    base: new THREE.Vector2(cx, 1 - y1 / h),          // where it sits on the sofa
-    half: new THREE.Vector2((x1 - x0) / 2 / w, (y1 - y0) / 2 / h),
-  };
-}
-
-// ---------- pillow masks from the photograph ----------
-function buildMaps(image) {
-  const px = samplePixels(image, ANALYSIS_W), { w, h } = px, n = w * h;
-  const mari = new Float32Array(n), plum = new Float32Array(n);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const i = y * w + x, u = x / w, v = y / h;
-    const [hue, s, val] = hsv(px.r[i], px.g[i], px.b[i]);
-    if (inBox(u, v, ROI.marigold) && s > 0.52 && val > 0.28 && hue > 18 && hue < 48) mari[i] = 1;
-    else if (inBox(u, v, ROI.plum) && (hue < 16 || hue > 290) && val < 0.55 && s > 0.3) plum[i] = 1;
-  }
-  // Close the holes left by highlights and folds; the marigold sits in front, so plum stops where it starts.
-  const close = (m) => blur(m, w, h, 3, 2).map((x) => (x > 0.42 ? 1 : 0));
-  const M = fillHoles(close(mari), w, h), P = fillHoles(close(plum), w, h).map((x, i) => (M[i] ? 0 : x));
-
-  // Dome: 1 in the middle of a pillow, falling to its seam (shading strength).
-  const dome = (m) => {
-    const b = blur(m, w, h, w * 0.035, 3);
-    let mx = 0; b.forEach((x, i) => { if (m[i]) mx = Math.max(mx, x); });
-    return b.map((x, i) => m[i] * Math.pow(Math.min(1, Math.max(0, x / mx)), 0.65)); // running sums can dip below 0
-  };
-  // Warp weight: the pillow plus a soft margin, so its outline can move with no seam against wall or sofa.
-  const dilate = (m, r) => blur(m, w, h, r, 1).map((x) => (x > 0.02 ? 1 : 0));
-  const weight = (m) => blur(dilate(m, 7), w, h, 4, 2).map((x) => Math.min(1, x * 1.15));
-  const wM = weight(M), core = blur(M, w, h, 2, 1);
-  const wP = weight(P).map((x, i) => x * (1 - core[i])); // the front pillow's fabric never follows the back one
-  const dM = blur(dome(M), w, h, 1.5, 1), dP = blur(dome(P), w, h, 1.5, 1);
-  const hitM = blur(M, w, h, 1.5, 1), hitP = blur(P, w, h, 1.5, 1);
-
-  const tex = packMaps(w, h, [wM, dM, dP, wP]);
+// Hit masks on the CPU, for which pillow is under the pointer (v from the bottom, as the shader sees it).
+async function hitMasks(url) {
+  const res = await fetch(url);
+  const bmp = await createImageBitmap(await res.blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+  const { width: w, height: h } = bmp;
+  const g = new OffscreenCanvas(w, h).getContext('2d', { willReadFrequently: true });
+  g.drawImage(bmp, 0, 0);
+  bmp.close();
+  const d = g.getImageData(0, 0, w, h).data;
   const idx = (u, v) => Math.min(h - 1, Math.max(0, Math.floor((1 - v) * h))) * w + Math.min(w - 1, Math.max(0, Math.floor(u * w)));
-  return {
-    tex,
-    shapes: [shapeOf(M, w, h), shapeOf(P, w, h)],
-    hitAt: (u, v) => { const i = idx(u, v); return [hitM[i], hitP[i]]; },
-  };
+  return (u, v) => { const i = idx(u, v) * 4; return [d[i + 1] / 255, d[i + 2] / 255]; };
 }
 
 const vertex = /* glsl */`
@@ -91,7 +39,7 @@ varying vec2 vUv;
 void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
 
 const fragment = /* glsl */`
-uniform sampler2D uPhoto, uMaps;
+uniform sampler2D uPhoto, uMaps, uMapsB;
 uniform float uTime, uAspect, uBreathOn, uDim;
 uniform vec2 uCentre[2], uBase[2], uHalf[2];
 uniform float uBreathAmp[2], uBreathRate[2], uBreathPhase[2], uSquash[2];
@@ -119,7 +67,7 @@ vec2 pillowWarp(int i, vec2 x, out float breath) {
 
 void main() {
   vec4 m = texture2D(uMaps, vUv);
-  float wM = m.r, wP = m.a;
+  float wM = m.r, wP = texture2D(uMapsB, vUv).r;
   float bM, bP;
   vec2 uv = vUv - pillowWarp(0, vUv, bM) * wM - pillowWarp(1, vUv, bP) * wP;
 
@@ -163,19 +111,17 @@ export function mount(container, { reducedMotion = false, ...opts } = {}) {
   const pointer = { ndc: new THREE.Vector2(), inside: false, down: false, moved: false, touchUntil: 0, pokeNow: false };
   const squash = [{ a: 0, v: 0, target: 0 }, { a: 0, v: 0, target: 0 }];
   const dent = { a: 0, v: 0, target: 0, which: -1, c: new THREE.Vector2(0.6, 0.5), tc: new THREE.Vector2(0.6, 0.5) };
-  let maps = null, rig = null, acc = 0, disposed = false;
+  let maps = null, rig = null, acc = 0;
 
-  const stage = createStage(container, { reducedMotion, onFrame: frame, onResize: fit, antialias: false });
-  const { renderer } = stage;
-  renderer.toneMapping = THREE.NoToneMapping;
-  renderer.shadowMap.enabled = false;
+  const setup = (r) => { r.toneMapping = THREE.NoToneMapping; r.shadowMap.enabled = false; };
+  const stage = createStage(container, { reducedMotion, setup, onFrame: frame, onResize: fit, antialias: false });
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(22, 1, 0.05, 50);
   stage.scene = scene; stage.camera = camera;
 
   const v2 = () => [new THREE.Vector2(), new THREE.Vector2()];
   const uniforms = {
-    uPhoto: { value: null }, uMaps: { value: null }, uTime: { value: 0 }, uAspect: { value: 1 }, uDim: { value: 0 },
+    uPhoto: { value: null }, uMaps: { value: null }, uMapsB: { value: null }, uTime: { value: 0 }, uAspect: { value: 1 }, uDim: { value: 0 },
     uBreathOn: { value: reducedMotion ? 0 : 1 },
     uCentre: { value: v2() }, uBase: { value: v2() }, uHalf: { value: v2() },
     uBreathAmp: { value: BREATH.amp }, uBreathRate: { value: BREATH.rate }, uBreathPhase: { value: BREATH.phase },
@@ -185,29 +131,38 @@ export function mount(container, { reducedMotion = false, ...opts } = {}) {
   };
 
   function fit(w, h) {
-    uniforms.uRes.value.set(w * renderer.getPixelRatio(), h * renderer.getPixelRatio());
+    uniforms.uRes.value.set(w * stage.renderer.getPixelRatio(), h * stage.renderer.getPixelRatio());
     if (!rig) return;
     rig.fit(w, h);
     uniforms.uVFade.value = rig.vFade;
     rig.place(0, 0);
   }
 
-  loadPhoto(PHOTO, renderer).then((photo) => {
-    if (disposed) { photo.dispose(); return; }
-    maps = buildMaps(photo.image);
-    const aspect = photo.image.width / photo.image.height;
+  async function build() {
+    const [info, mapsA, mapsB, hitAt] = await Promise.all([
+      fetch(INFO).then((r) => r.json()),
+      loadTexture(MAPS_A, { flipY: true, mipmaps: false }),
+      loadTexture(MAPS_B, { flipY: true, mipmaps: false }),
+      hitMasks(MAPS_B),
+    ]);
+    stage.disposables.push(mapsA, mapsB);
+    const photo = await loadPhoto(PHOTO, stage, 'pillows');
+    const aspect = photo.width / photo.height;
+    const shapes = info.shapes.map((s) => ({ centre: new THREE.Vector2(...s.centre), base: new THREE.Vector2(...s.base), half: new THREE.Vector2(...s.half) }));
     rig = createRig(camera, aspect, { focus, orbit: [0, 0], overscan: 1.02, span: cover ? PILLOW_SPAN : null });
-    maps.shapes.forEach((s, i) => {
+    shapes.forEach((s, i) => {
       uniforms.uCentre.value[i].copy(s.centre); uniforms.uBase.value[i].copy(s.base); uniforms.uHalf.value[i].copy(s.half);
     });
-    uniforms.uPhoto.value = photo; uniforms.uMaps.value = maps.tex; uniforms.uAspect.value = aspect;
+    uniforms.uPhoto.value = photo.texture; uniforms.uMaps.value = mapsA; uniforms.uMapsB.value = mapsB; uniforms.uAspect.value = aspect;
     scene.add(new THREE.Mesh(
       new THREE.PlaneGeometry(aspect, 1),
       new THREE.ShaderMaterial({ uniforms, vertexShader: vertex, fragmentShader: fragment, transparent: true, toneMapped: false }),
     ));
-    fit(stage.width, stage.height);
-    stage.invalidate();
-  }).catch((err) => console.error('pillows: photo failed to load', err));
+    await stage.prepare([mapsA, mapsB]);
+    maps = { shapes, hitAt };
+  }
+  // Resolves once the first frame is drawn, so the page can swap its still image for the canvas then.
+  const ready = build().then(() => true, (err) => { if (!stage.isAbort(err)) console.error('pillows: failed to load', err); return false; });
 
   // ---------- input ----------
   const setNdc = (e) => {
@@ -265,7 +220,6 @@ export function mount(container, { reducedMotion = false, ...opts } = {}) {
 
   return {
     destroy() {
-      disposed = true;
       canvas.removeEventListener('pointermove', onMove);
       canvas.removeEventListener('pointerleave', onLeave);
       canvas.removeEventListener('pointerdown', onDown);
@@ -282,6 +236,7 @@ export function mount(container, { reducedMotion = false, ...opts } = {}) {
       squash[MARIGOLD].target = SQUASH.press; squash[MARIGOLD].v += SQUASH.kick;
       pointer.touchUntil = stage.time + TOUCH_HOLD; pointer.down = true;
     },
+    ready,
     _tick: (dt) => stage.tick(dt),
   };
 }

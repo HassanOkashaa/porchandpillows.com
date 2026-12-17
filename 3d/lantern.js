@@ -2,15 +2,16 @@
 // the evening light falls away, the porch lantern is the only light, then it gutters out to plum-black.
 
 import * as THREE from 'three';
-import { createStage, noise1 } from './stage.js';
-import { framing, loadPhoto, samplePixels, blur, packMaps, smooth, createRig, uvAt, SEGMENTS, FADE_GLSL } from './photo.js';
+import { createStage, noise1, loadTexture } from './stage.js';
+import { framing, loadPhoto, createRig, SEGMENTS, FADE_GLSL } from './photo.js';
 
 const PHOTO = new URL('../media/porch.jpg', import.meta.url).href;
-const ANALYSIS_W = 800;
+// Baked from the photo by bake.html: depth, lantern body and village lights (r, g, b), flame depth.
+const MAPS = new URL('./baked/lantern.png', import.meta.url).href;
+const INFO = new URL('./baked/lantern.json', import.meta.url).href;
 const DEPTH_SCALE = 0.3;
 const ORBIT = [0.06, 0.035];
-const FLAME = [0.5285, 0.535];            // flame centre, uv with v from the top of the image
-const LANTERN = [0.53, 0.49, 0.03, 0.105]; // lantern body ellipse: centre and radii
+export const FLAME = [0.5285, 0.535];            // flame centre, uv with v from the top of the image
 const REDUCED_MOTION_P = 0.4; // the still frame: lit by the porch light alone
 const FLICKER = 0.09;          // candle flicker depth while the lantern burns steadily
 
@@ -32,46 +33,6 @@ export function goodnight(p) {
     ember: 0.35 * smoothP(0.7, 0.84, p) * (1 - smoothP(0.86, 1, p)),
     night: smoothP(0.85, 1, p),             // final sink to plum
   };
-}
-
-const ell = (u, v, cu, cv, ru, rv) => ((u - cu) / ru) ** 2 + ((v - cv) / rv) ** 2;
-
-function buildMaps(image) {
-  const px = samplePixels(image, ANALYSIS_W), { w, h } = px, n = w * h;
-  const lantern = new Float32Array(n), opening = new Float32Array(n), village = new Float32Array(n), base = new Float32Array(n), near = new Float32Array(n);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const i = y * w + x, u = x / w, v = y / h;
-    const lum = 0.2126 * px.r[i] + 0.7152 * px.g[i] + 0.0722 * px.b[i];
-    // The lantern: its body ellipse, weighted toward its lit glass and brass.
-    const e = ell(u, v, ...LANTERN);
-    lantern[i] = (1 - smooth(0.45, 1.1, e)) * Math.max(0.4, smooth(0.25, 0.7, lum));
-    // The arch opening (sky, olive tree, hills): far. Kept a little inside the stone edge so the
-    // depth step stretches sky, never masonry.
-    const archTop = 0.06 + 0.5 * ((u - 0.74) / 0.17) ** 2;
-    opening[i] = u > 0.582 && u < 0.9 && v < 0.572 && v > archTop ? 1 : 0;
-    if (u > 0.988 && v < 0.55) opening[i] = 1;
-    // Village lights on the far hills: tiny warm points that stay on at night.
-    village[i] = u > 0.68 && u < 0.9 && v > 0.41 && v < 0.5 && lum > 0.42 && px.r[i] > px.b[i] * 1.3 ? 1 : 0;
-    // Mid ground: lantern and its table, the urn, the daybed; the floor rises toward us; blurred leaves at left are nearest.
-    let d = 0.22;
-    d = Math.max(d, 0.42 * Math.exp(-Math.max(0, ell(u, v, 0.53, 0.56, 0.06, 0.16) - 0.6)));
-    d = Math.max(d, 0.4 * Math.exp(-Math.max(0, ell(u, v, 0.635, 0.69, 0.06, 0.13) - 0.7)));
-    d = Math.max(d, 0.55 * Math.exp(-Math.max(0, ell(u, v, 0.33, 0.75, 0.34, 0.22) - 0.6)));
-    d = Math.max(d, 0.22 + 0.45 * smooth(0.72, 1.0, v));
-    base[i] = d;
-    near[i] = 1 - smooth(0.03, 0.2, u);
-  }
-  const open = blur(opening, w, h, 2, 2);
-  const nearS = blur(near, w, h, 6, 2);
-  const depth = new Float32Array(n);
-  for (let i = 0; i < n; i++) depth[i] = Math.max(base[i] * (1 - open[i]) + 0.02 * open[i], 0.7 * nearS[i] + base[i] * (1 - nearS[i]));
-  const depthS = blur(depth, w, h, 3, 2);
-  const lanternS = blur(lantern, w, h, 1.5, 2);
-  const villageS = blur(village, w, h, 1, 1).map((x) => Math.min(1, x * 3));
-  const unused = new Float32Array(n);
-  const tex = packMaps(w, h, [depthS, lanternS, unused, villageS]);
-  const idx = (u, v) => Math.min(h - 1, Math.max(0, Math.floor((1 - v) * h))) * w + Math.min(w - 1, Math.max(0, Math.floor(u * w)));
-  return { tex, w, h, channels: [depthS, lanternS, unused, villageS], depthAt: (u, v) => depthS[idx(u, v)] };
 }
 
 const vertex = /* glsl */`
@@ -97,7 +58,7 @@ const vec3 PLUM = vec3(0.0070, 0.0037, 0.0070); // #140c14, linear
 void main() {
   vec4 m = texture2D(uMaps, vUv);
   vec3 c = texture2D(uPhoto, vUv).rgb;
-  float lantern = m.g, village = m.a;
+  float lantern = m.g, village = m.b;
   vec2 d = (vUv - uFlame) * vec2(uAspect, 1.0);
   float r2 = dot(d, d), s2 = uReach * uReach;
 
@@ -126,15 +87,16 @@ export function mount(container, { reducedMotion = false, alpha = true, ...opts 
   const { cover, focus, fade } = framing(opts, { panelFade: [0, 0, 0, 0], panelFocus: [0.52, 0.52], coverFocus: [0.52, 0.52] });
   const pointer = { ndc: new THREE.Vector2(), smooth: new THREE.Vector2(), inside: false };
   const zero = new THREE.Vector2();
-  let rig = null, maps = null, disposed = false;
+  let rig = null, flameDepth = 0;
   let progress = reducedMotion ? REDUCED_MOTION_P : 0, target = progress, glow = 0;
   const flickerNoise = [noise1(31), noise1(47), noise1(59)];
 
-  const stage = createStage(container, { reducedMotion, alpha, onFrame: frame, onResize: fit, antialias: false });
-  const { renderer } = stage;
-  renderer.toneMapping = THREE.NoToneMapping;
-  renderer.shadowMap.enabled = false;
-  if (!alpha) renderer.setClearColor(0x1a0f19, 1);
+  const setup = (r) => {
+    r.toneMapping = THREE.NoToneMapping;
+    r.shadowMap.enabled = false;
+    if (!alpha) r.setClearColor(0x1a0f19, 1);
+  };
+  const stage = createStage(container, { reducedMotion, alpha, setup, onFrame: frame, onResize: fit, antialias: false });
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(22, 1, 0.05, 50);
   stage.scene = scene; stage.camera = camera;
@@ -147,26 +109,33 @@ export function mount(container, { reducedMotion = false, alpha = true, ...opts 
   };
 
   function fit(w, h) {
-    uniforms.uRes.value.set(w * renderer.getPixelRatio(), h * renderer.getPixelRatio());
+    uniforms.uRes.value.set(w * stage.renderer.getPixelRatio(), h * stage.renderer.getPixelRatio());
     if (!rig) return;
     rig.fit(w, h);
     uniforms.uVFade.value = rig.vFade;
     rig.place(pointer.smooth.x, pointer.smooth.y);
   }
 
-  loadPhoto(PHOTO, renderer).then((photo) => {
-    if (disposed) { photo.dispose(); return; }
-    maps = buildMaps(photo.image);
-    const aspect = photo.image.width / photo.image.height;
+  async function build() {
+    const [info, maps] = await Promise.all([
+      fetch(INFO).then((r) => r.json()),
+      loadTexture(MAPS, { flipY: true, mipmaps: false }),
+    ]);
+    stage.disposables.push(maps);
+    flameDepth = info.flameDepth;
+    const photo = await loadPhoto(PHOTO, stage, 'lantern');
+    const aspect = photo.width / photo.height;
+    const geometry = await stage.job('lantern mesh', () => new THREE.PlaneGeometry(aspect, 1, Math.round(SEGMENTS * aspect), SEGMENTS));
     rig = createRig(camera, aspect, { focus, zoom: cover ? 1 : 1.45, orbit: ORBIT, overscan: 1.08, span: cover ? LANTERN_SPAN : null });
-    uniforms.uPhoto.value = photo; uniforms.uMaps.value = maps.tex; uniforms.uAspect.value = aspect;
+    uniforms.uPhoto.value = photo.texture; uniforms.uMaps.value = maps; uniforms.uAspect.value = aspect;
     scene.add(new THREE.Mesh(
-      new THREE.PlaneGeometry(aspect, 1, Math.round(SEGMENTS * aspect), SEGMENTS),
+      geometry,
       new THREE.ShaderMaterial({ uniforms, vertexShader: vertex, fragmentShader: fragment, transparent: alpha, toneMapped: false }),
     ));
-    fit(stage.width, stage.height);
-    stage.invalidate();
-  }).catch((err) => console.error('lantern: photo failed to load', err));
+    await stage.prepare([maps]);
+  }
+  // Resolves once the first frame is drawn, so the page can swap its still image for the canvas then.
+  const ready = build().then(() => true, (err) => { if (!stage.isAbort(err)) console.error('lantern: failed to load', err); return false; });
 
   const onMove = (e) => {
     if (e.pointerType === 'touch') return;
@@ -205,7 +174,7 @@ export function mount(container, { reducedMotion = false, alpha = true, ...opts 
   function getGlow() {
     if (!rig) return { x: FLAME[0], y: FLAME[1], intensity: glow };
     const u = FLAME[0], v = 1 - FLAME[1];
-    flamePoint.set((u - 0.5) * rig.planeW, v - 0.5, maps.depthAt(u, v) * DEPTH_SCALE);
+    flamePoint.set((u - 0.5) * rig.planeW, v - 0.5, flameDepth * DEPTH_SCALE);
     camera.updateMatrixWorld();
     flamePoint.project(camera);
     return { x: (flamePoint.x + 1) / 2, y: (1 - flamePoint.y) / 2, intensity: glow };
@@ -216,7 +185,6 @@ export function mount(container, { reducedMotion = false, alpha = true, ...opts 
 
   return {
     destroy() {
-      disposed = true;
       stage.canvas.removeEventListener('pointermove', onMove);
       stage.canvas.removeEventListener('pointerleave', onLeave);
       stage.dispose();
@@ -228,6 +196,7 @@ export function mount(container, { reducedMotion = false, alpha = true, ...opts 
     },
     poke() {},
     getGlow,
+    ready,
     _tick: (dt) => stage.tick(dt),
   };
 }

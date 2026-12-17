@@ -1,84 +1,43 @@
-// Shared 2.5D photo rig: a densely subdivided plane carrying one of our photographs, displaced
-// by a depth map built at runtime, cover-fitted to the container, with a small pointer orbit.
+// Shared 2.5D photo rig: a plane carrying one of our photographs, displaced by a depth map baked
+// offline (bake.html), cover-fitted to the container, with a small pointer orbit.
 import * as THREE from 'three';
 
 export const SEGMENTS = 256;
 
-export async function loadPhoto(url, renderer) {
-  const tex = await new THREE.TextureLoader().loadAsync(url);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.generateMipmaps = true;
-  return tex;
-}
+// Photo decoded off the main thread at full resolution, then uploaded in strips of about
+// STRIP_BYTES, one strip per queued step, so no frame carries more than a few ms of upload.
+const STRIP_BYTES = 1.2e6;
 
-// Pixels of the photo at analysis resolution, as floats 0..1.
-export function samplePixels(image, width) {
-  const height = Math.round((width * image.height) / image.width);
-  const c = document.createElement('canvas'); c.width = width; c.height = height;
-  const g = c.getContext('2d', { willReadFrequently: true });
-  g.drawImage(image, 0, 0, width, height);
-  const d = g.getImageData(0, 0, width, height).data;
-  const r = new Float32Array(width * height), gr = new Float32Array(width * height), b = new Float32Array(width * height);
-  for (let i = 0; i < width * height; i++) { r[i] = d[i * 4] / 255; gr[i] = d[i * 4 + 1] / 255; b[i] = d[i * 4 + 2] / 255; }
-  return { r, g: gr, b, w: width, h: height };
-}
-
-// Separable box blur, repeated: close to a gaussian. Edge pixels clamp.
-export function blur(src, w, h, radius, passes = 3) {
-  let a = Float32Array.from(src), t = new Float32Array(src.length);
-  const r = Math.max(1, Math.round(radius));
-  for (let p = 0; p < passes; p++) {
-    for (let y = 0; y < h; y++) {
-      let sum = 0; const row = y * w;
-      for (let k = -r; k <= r; k++) sum += a[row + Math.min(w - 1, Math.max(0, k))];
-      for (let x = 0; x < w; x++) {
-        t[row + x] = sum / (2 * r + 1);
-        sum += a[row + Math.min(w - 1, x + r + 1)] - a[row + Math.max(0, x - r)];
-      }
+export async function loadPhoto(url, stage, name) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${url}: ${res.status}`);
+  const full = await createImageBitmap(await res.blob(), { imageOrientation: 'flipY', premultiplyAlpha: 'none' });
+  let renderer;
+  try { renderer = await stage.context; } catch (err) { full.close(); throw err; }
+  const { width, height } = full;
+  const target = new THREE.WebGLRenderTarget(width, height, {
+    depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter,
+    colorSpace: THREE.SRGBColorSpace, anisotropy: renderer.capabilities.getMaxAnisotropy(),
+  });
+  stage.disposables.push(target);
+  const texture = target.texture;
+  try {
+    await stage.job(name + ' photo alloc', () => renderer.initRenderTarget(target));
+    const rows = Math.max(1, Math.floor(STRIP_BYTES / (width * 4)));
+    for (let y = 0; y < height; y += rows) {
+      const strip = await createImageBitmap(full, 0, y, width, Math.min(rows, height - y), { premultiplyAlpha: 'none' });
+      await stage.job(name + ' photo strip', () => {
+        const src = new THREE.Texture(strip);
+        src.flipY = false;
+        src.colorSpace = THREE.SRGBColorSpace;
+        texture.generateMipmaps = y + rows >= height; // mipmaps once, with the last strip
+        renderer.copyTextureToTexture(src, texture, null, new THREE.Vector2(0, y));
+      }).finally(() => strip.close());
     }
-    for (let x = 0; x < w; x++) {
-      let sum = 0;
-      for (let k = -r; k <= r; k++) sum += t[Math.min(h - 1, Math.max(0, k)) * w + x];
-      for (let y = 0; y < h; y++) {
-        a[y * w + x] = sum / (2 * r + 1);
-        sum += t[Math.min(h - 1, y + r + 1) * w + x] - t[Math.max(0, y - r) * w + x];
-      }
-    }
+  } finally {
+    full.close();
   }
-  return a;
-}
-
-// Pack up to four 0..1 channels into an RGBA texture (no premultiplication, linear filtering).
-export function packMaps(w, h, channels) {
-  const data = new Uint8Array(w * h * 4);
-  for (let i = 0; i < w * h; i++) for (let c = 0; c < 4; c++) {
-    const v = channels[c] ? channels[c][i] : 0;
-    data[i * 4 + c] = Math.max(0, Math.min(255, Math.round(v * 255)));
-  }
-  // Rows are top-down from the canvas; flip so v=0 is the bottom, like the photo texture.
-  const flipped = new Uint8Array(data.length), row = w * 4;
-  for (let y = 0; y < h; y++) flipped.set(data.subarray(y * row, (y + 1) * row), (h - 1 - y) * row);
-  const t = new THREE.DataTexture(flipped, w, h, THREE.RGBAFormat);
-  t.magFilter = t.minFilter = THREE.LinearFilter;
-  t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
-  t.needsUpdate = true;
-  return t;
-}
-
-export const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-
-// RGB (0..1) to hue degrees, saturation, value.
-export function hsv(r, g, b) {
-  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
-  let h = 0;
-  if (d > 1e-5) {
-    if (max === r) h = 60 * (((g - b) / d) % 6);
-    else if (max === g) h = 60 * ((b - r) / d + 2);
-    else h = 60 * ((r - g) / d + 4);
-  }
-  return [(h + 360) % 360, max ? d / max : 0, max];
+  return { texture, width, height };
 }
 
 // Camera that cover-fits a plane of the photo's aspect into the container, aimed at a focus point,

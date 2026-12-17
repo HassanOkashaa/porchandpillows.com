@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net 'sha256-gBfYh9biywEa66JQ3zsEhHhxHMPedufMa4XbYKPrmak=' 'sha256-PsqdtAApUXemvvVlQRykAahvVv1OxLFeDtEZDMlsf2o=' 'sha256-IRCUamOuSnuxHarVC/ZTQ6JTjSKPfC/Jl/yTXGL5e7M=' 'sha256-2riNuqlca46FAiOFCg6ScTCbUgGR4wWvWt/EQA+IcUU='; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://cdn.jsdelivr.net; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net 'sha256-gBfYh9biywEa66JQ3zsEhHhxHMPedufMa4XbYKPrmak=' 'sha256-PsqdtAApUXemvvVlQRykAahvVv1OxLFeDtEZDMlsf2o=' 'sha256-IRCUamOuSnuxHarVC/ZTQ6JTjSKPfC/Jl/yTXGL5e7M=' 'sha256-eEtnnYjX/daHwwbxBXm4M6rP5+16uP76gOmWi6Xa+P8='; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://cdn.jsdelivr.net; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Porch &amp; Pillows · Good Nights, across Egypt</title>
@@ -597,7 +597,7 @@ h1, h2, h3 { font-weight: 400; color: var(--color-ink); font-variant-numeric: li
         const opts = el.dataset.opts ? JSON.parse(el.dataset.opts) : {};
         if (opts.focus && innerWidth <= 640) opts.focus = [opts.focus[0], 0.4];
         const inst = await mod.mount(el.querySelector('.obj__stage'), Object.assign({ reducedMotion: RM }, opts));
-        mounted.set(el, inst || {}); el.classList.add('live');
+        mounted.set(el, inst || {}); if (inst && inst.ready) await inst.ready; el.classList.add('live'); // swap the still only once the scene has drawn
         if (inst && inst.poke) el.addEventListener('pointerdown', () => inst.poke());
       } catch (err) { console.info('3D model not loaded, still image kept:', el.dataset['3d']); }
     };
@@ -688,14 +688,15 @@ h1, h2, h3 { font-weight: 400; color: var(--color-ink); font-variant-numeric: li
   new IntersectionObserver((es) => { mqOn = es[0].isIntersecting; if (mqOn) kick(); }).observe(mq);
   ['scroll', 'pointermove', 'pointerdown', 'resize', 'keydown'].forEach((t) => addEventListener(t, kick, { passive: true }));
   const loop = () => {
-    if (dirty) { dirty = false; scroll(); }
     const vh = innerHeight;
-    // reads
+    // reads, all before any write this frame, so layout is computed once
     const litR = FINE && active ? lits.map((l) => l.getBoundingClientRect()) : [];
     const magR = FINE && active ? mags.map((m) => m.getBoundingClientRect()) : [];
     const toneR = FINE && active ? tones.map((t) => t.getBoundingClientRect()) : [];
     const hr = hoverEl ? hoverEl.getBoundingClientRect() : null;
     const halfMq = mq.scrollWidth / 2;
+    const nightR = S.nightOn ? [nightPin.getBoundingClientRect(), nightH.getBoundingClientRect()] : null;
+    if (dirty) { dirty = false; scroll(); } // reads its rects first, then writes
     // scroll velocity, eased
     const v = S.vel; S.vel = 0;
     if (innerWidth > 960) {
@@ -707,7 +708,7 @@ h1, h2, h3 { font-weight: 400; color: var(--color-ink); font-variant-numeric: li
     mq.style.transform = 'translate3d(' + S.mx.toFixed(1) + 'px,0,0)';
 
     if (S.nightOn) {
-      const inst = mounted.get(lantern), pr = nightPin.getBoundingClientRect(), hr2 = nightH.getBoundingClientRect();
+      const inst = mounted.get(lantern), [pr, hr2] = nightR || [nightPin.getBoundingClientRect(), nightH.getBoundingClientRect()];
       const g = inst && inst.getGlow ? inst.getGlow() : { x: 0.66, y: 0.48, intensity: 1 - S.out * 0.88 };
       const gx = pr.left + g.x * pr.width, gy = pr.top + g.y * pr.height, it = clamp(g.intensity);
       const dx = hr2.left + hr2.width / 2 - gx, dy = hr2.top + hr2.height / 2 - gy, dist = Math.hypot(dx, dy) || 1;

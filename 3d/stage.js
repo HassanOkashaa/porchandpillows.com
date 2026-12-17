@@ -1,34 +1,69 @@
-// Shared lifecycle and procedural-texture helpers for the Porch & Pillows 3D objects.
-// One renderer per object; renders only while visible and the tab is shown.
+// Shared lifecycle for the Porch & Pillows 3D objects. One renderer per object; renders only while
+// visible and the tab is shown. Every heavy step (upload, compile, first frame) runs through one
+// page-wide queue, one step per frame, so loading never costs a dropped frame.
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 const DPR_CAP = 1.5; // full-bleed canvases: 2x costs 78% more pixels for little visible gain
 const MAX_DT = 1 / 20; // clamp after a pause so physics never explodes
 
-export function createStage(container, { reducedMotion = false, alpha = true, antialias = true, onFrame, onResize } = {}) {
-  const renderer = new THREE.WebGLRenderer({ antialias, alpha, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, DPR_CAP));
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  if (alpha) renderer.setClearColor(0x000000, 0);
+// ---------- one heavy step per frame, for all objects on the page ----------
+const jobs = [];
+let pumping = false;
+const ABORTED = 'stage disposed';
 
-  const canvas = renderer.domElement;
+export function enqueue(name, fn) {
+  return new Promise((resolve, reject) => { jobs.push({ name, fn, resolve, reject }); if (!pumping) pump(); });
+}
+
+// Each step runs right after a frame is painted, leaving the next frame its whole budget. A step that
+// returns a promise (a parallel compile) does not hold the queue; its caller awaits it.
+function pump() {
+  pumping = true;
+  requestAnimationFrame(() => setTimeout(() => {
+    const job = jobs.shift(), t0 = performance.now();
+    try { job.resolve(job.fn()); } catch (err) { job.reject(err); }
+    performance.measure('3d ' + job.name, { start: t0, end: performance.now() });
+    if (jobs.length) pump(); else pumping = false;
+  }, 0));
+}
+
+// A baked image as a texture, decoded off the main thread. Upload happens in stage.prepare.
+export async function loadTexture(url, { srgb = false, flipY = false, repeat = false, mipmaps = true, anisotropy = 1 } = {}) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${url}: ${res.status}`);
+  const opts = { premultiplyAlpha: 'none', colorSpaceConversion: 'none' };
+  if (flipY) opts.imageOrientation = 'flipY';
+  const t = new THREE.Texture(await createImageBitmap(await res.blob(), opts));
+  t.flipY = false; // ImageBitmaps are flipped at decode instead
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.generateMipmaps = mipmaps;
+  t.minFilter = mipmaps ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
+  t.anisotropy = anisotropy;
+  t.needsUpdate = true;
+  return t;
+}
+
+export function createStage(container, { reducedMotion = false, alpha = true, antialias = true, setup, onFrame, onResize } = {}) {
+  // The canvas exists at once (for listeners and layout); the WebGL context, ~10-20 ms to create,
+  // is made in its own queued step. `setup(renderer)` configures it there.
+  const canvas = document.createElement('canvas');
   Object.assign(canvas.style, { display: 'block', width: '100%', height: '100%', touchAction: 'pan-y' });
   container.appendChild(canvas);
 
-  const stage = { renderer, canvas, scene: null, camera: null, width: 1, height: 1, time: 0, disposables: [] };
+  const stage = { renderer: null, canvas, scene: null, camera: null, width: 1, height: 1, time: 0, disposables: [] };
   const animate = !reducedMotion;
-  let raf = 0, queued = 0, last = 0, visible = true, disposed = false;
+  let raf = 0, queued = 0, last = 0, visible = true, disposed = false, renderer = null;
 
-  const render = () => { if (stage.scene && stage.camera) renderer.render(stage.scene, stage.camera); };
+  stage.ready = false; // set by prepare() once everything is uploaded and compiled
+  const render = () => { if (stage.ready) renderer.render(stage.scene, stage.camera); };
 
   function frame(now) {
     raf = requestAnimationFrame(frame);
     const dt = Math.min((now - last) / 1000, MAX_DT);
     last = now;
+    if (!stage.ready) return;
     stage.time += dt;
     onFrame?.(dt, stage.time);
     render();
@@ -41,6 +76,7 @@ export function createStage(container, { reducedMotion = false, alpha = true, an
   }
 
   function resize() {
+    if (!renderer) return;
     const w = Math.max(1, container.clientWidth), h = Math.max(1, container.clientHeight);
     stage.width = w; stage.height = h;
     renderer.setSize(w, h, false);
@@ -56,7 +92,35 @@ export function createStage(container, { reducedMotion = false, alpha = true, an
   };
   stage.isAnimating = () => !!raf;
   // Advance and draw one frame by hand (review tooling, background tabs where rAF is paused).
-  stage.tick = (dt = 1 / 60) => { stage.time += dt; onFrame?.(dt, stage.time); render(); };
+  stage.tick = (dt = 1 / 60) => { if (!stage.ready) return; stage.time += dt; onFrame?.(dt, stage.time); render(); };
+
+  // A queued step for this object; skipped once the object is destroyed.
+  stage.job = (name, fn) => enqueue(name, () => (disposed ? Promise.reject(new Error(ABORTED)) : fn()));
+  stage.isAbort = (err) => err?.message === ABORTED;
+
+  stage.context = stage.job('context', () => {
+    renderer = new THREE.WebGLRenderer({ canvas, antialias, alpha, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, DPR_CAP));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    if (alpha) renderer.setClearColor(0x000000, 0);
+    setup?.(renderer);
+    stage.renderer = renderer;
+    resize();
+    return renderer;
+  });
+  stage.context.catch(() => {}); // destroyed before it ran: every awaiting step sees the abort
+
+  // Upload each texture in its own frame, compile every program in parallel, then draw the first
+  // frame on its own. Call once the scene is complete.
+  stage.prepare = async (textures = []) => {
+    await stage.context;
+    for (const t of textures) await stage.job('upload', () => renderer.initTexture(t));
+    await stage.job('compile', () => renderer.compileAsync(stage.scene, stage.camera));
+    await stage.job('first frame', () => { stage.ready = true; resize(); });
+  };
 
   const ro = new ResizeObserver(resize);
   const io = new IntersectionObserver(([e]) => { visible = e.isIntersecting; sync(); }, { rootMargin: '120px' });
@@ -70,8 +134,7 @@ export function createStage(container, { reducedMotion = false, alpha = true, an
     document.removeEventListener('visibilitychange', sync);
     if (stage.scene) disposeScene(stage.scene);
     stage.disposables.forEach((d) => d.dispose());
-    renderer.dispose();
-    renderer.forceContextLoss();
+    if (renderer) { renderer.dispose(); renderer.forceContextLoss(); }
     canvas.remove();
   };
   return stage;
@@ -91,7 +154,10 @@ export function disposeScene(scene) {
 }
 
 // RoomEnvironment, re-lit warm: tinted walls and marigold-white panels, so metal reflects evening light.
-export function warmEnvironment(renderer, { panel = 0xffd9a0, wall = 0xe8d6c0, sigma = 0.04 } = {}) {
+// The steps of PMREMGenerator.fromScene (three r170 internals), one per frame, with the room's
+// programs compiled in parallel first: about 5 ms per frame instead of 30 ms in one.
+export async function warmEnvironment(stage, { panel = 0xffd9a0, wall = 0xe8d6c0, sigma = 0.04 } = {}) {
+  const renderer = await stage.context;
   const room = new RoomEnvironment();
   const panelC = new THREE.Color(panel), wallC = new THREE.Color(wall);
   room.traverse((o) => {
@@ -100,10 +166,30 @@ export function warmEnvironment(renderer, { panel = 0xffd9a0, wall = 0xe8d6c0, s
     else o.material.color.copy(wallC);
   });
   const pmrem = new THREE.PMREMGenerator(renderer);
-  const target = pmrem.fromScene(room, sigma);
-  room.dispose();
-  pmrem.dispose();
-  return target; // caller disposes the render target
+  try {
+    const target = await stage.job('env targets', () => {
+      pmrem._setSize(256);
+      const t = pmrem._allocateTargets();
+      t.depthBuffer = true;
+      return t;
+    });
+    await stage.job('env compile', () => {
+      const tone = renderer.toneMapping, prev = renderer.getRenderTarget();
+      renderer.toneMapping = THREE.NoToneMapping;
+      renderer.setRenderTarget(target);
+      const done = renderer.compileAsync(room, new THREE.PerspectiveCamera(90, 1, 0.1, 100));
+      renderer.setRenderTarget(prev);
+      renderer.toneMapping = tone;
+      return done;
+    });
+    await stage.job('env cube', () => pmrem._sceneToCubeUV(room, 0.1, 100, target));
+    await stage.job('env blur', () => pmrem._blur(target, 0, 0, sigma));
+    await stage.job('env mips', () => { pmrem._applyPMREM(target); pmrem._cleanup(target); });
+    return target; // caller disposes the render target
+  } finally {
+    room.dispose();
+    pmrem.dispose();
+  }
 }
 
 // ---------- deterministic noise ----------
@@ -127,75 +213,8 @@ export function tileNoise(period, seed = 1) {
   };
 }
 
-// Tileable fractal noise over a texture of `size` px; base period in lattice cells.
-export function fbmField(size, period, octaves, seed, gain = 0.5) {
-  const out = new Float32Array(size * size);
-  const layers = [];
-  for (let o = 0; o < octaves; o++) layers.push({ n: tileNoise(period << o, seed + o * 101), p: period << o, a: Math.pow(gain, o) });
-  let norm = 0; layers.forEach((l) => (norm += l.a));
-  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-    let v = 0;
-    for (const l of layers) v += l.a * l.n((x / size) * l.p, (y / size) * l.p);
-    out[y * size + x] = v / norm;
-  }
-  return out;
-}
-
 // Smooth 1D noise for flicker and breeze (-1..1).
 export function noise1(seed = 1) {
   const n = tileNoise(256, seed);
   return (t) => n(t, 0.5) * 2 - 1;
 }
-
-// ---------- texture builders ----------
-function dataTexture(data, size, { srgb = false, repeat = 1 } = {}) {
-  const t = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.magFilter = THREE.LinearFilter;
-  t.minFilter = THREE.LinearMipmapLinearFilter;
-  t.generateMipmaps = true;
-  t.anisotropy = 8;
-  t.repeat.set(repeat, repeat);
-  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
-  t.needsUpdate = true;
-  return t;
-}
-
-export function normalFromHeight(h, size, strength = 1, opts) {
-  const d = new Uint8Array(size * size * 4);
-  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-    const xl = (x - 1 + size) % size, xr = (x + 1) % size, yd = (y - 1 + size) % size, yu = (y + 1) % size;
-    const dx = (h[y * size + xr] - h[y * size + xl]) * strength;
-    const dy = (h[yu * size + x] - h[yd * size + x]) * strength;
-    const inv = 1 / Math.hypot(dx, dy, 1);
-    const i = (y * size + x) * 4;
-    d[i] = (-dx * inv * 0.5 + 0.5) * 255; d[i + 1] = (-dy * inv * 0.5 + 0.5) * 255; d[i + 2] = (inv * 0.5 + 0.5) * 255; d[i + 3] = 255;
-  }
-  return dataTexture(d, size, opts);
-}
-
-export function greyTexture(v, size, opts) { // v in 0..1
-  const d = new Uint8Array(size * size * 4);
-  for (let i = 0; i < size * size; i++) { const c = Math.max(0, Math.min(255, v[i] * 255)); d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = c; d[i * 4 + 3] = 255; }
-  return dataTexture(d, size, opts);
-}
-
-export function canvasTexture(canvas, { srgb = true } = {}) {
-  const t = new THREE.CanvasTexture(canvas);
-  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 8;
-  return t;
-}
-
-// Radial glow sprite texture (centre colour to transparent).
-export function glowTexture(stops, size = 256) {
-  const c = document.createElement('canvas'); c.width = c.height = size;
-  const g = c.getContext('2d');
-  const grad = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-  stops.forEach(([o, col]) => grad.addColorStop(o, col));
-  g.fillStyle = grad; g.fillRect(0, 0, size, size);
-  return canvasTexture(c);
-}
-
-// Woven plain-weave linen: height, colour variation, roughness. Tileable.
-export const smoothstep = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };

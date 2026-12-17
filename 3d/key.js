@@ -1,7 +1,7 @@
 // An old brass key on a split ring, hung from a marigold leather fob on a small brass rail.
 // Real damped pendulum chain (fob, ring, key) with pointer and scroll impulses. Units: centimetres.
 import * as THREE from 'three';
-import { createStage, warmEnvironment, fbmField, greyTexture, normalFromHeight, canvasTexture, noise1, rng } from './stage.js';
+import { createStage, warmEnvironment, loadTexture, noise1 } from './stage.js';
 
 const SUBSTEP = 1 / 240;
 const G = 700;                 // cm/s², slightly under real gravity so the swing reads calm
@@ -16,45 +16,23 @@ const FRAME_FILL = 0.66, SWING_HALF_ANGLE = 0.42, SIDE_MARGIN = 1.08;
 const RAIL_Z = 1.6, ROD_R = 0.2, STRAP_T = 0.12, STRAP_W = 1.25, FOLD_R = 0.25, FOB_LEN = 4.2, RIVET_Y = -3.05;
 const RING_R = 1.35, RING_WIRE = 0.085, RING_PITCH = 0.19, JUMP_R = 0.42, JUMP_WIRE = 0.07;
 
-// ---------- textures ----------
-function brassMaps() {
-  const S = 256;
-  const n = fbmField(S, 6, 4, 71, 0.55), fine = fbmField(S, 64, 2, 73);
-  const rough = new Float32Array(S * S), h = new Float32Array(S * S);
-  for (let i = 0; i < S * S; i++) { rough[i] = 0.24 + n[i] * 0.2 + fine[i] * 0.06; h[i] = n[i] * 0.3 + fine[i] * 0.4; }
-  return { rough: greyTexture(rough, S), normal: normalFromHeight(h, S, 1.5) };
-}
+// Textures baked by bake.html (brass roughness and grain, leather tone and pebble) and the brand
+// ampersand cut through the bow (bake_amp.py).
+const baked = (f) => new URL('./baked/' + f, import.meta.url).href;
+const TEXTURE_ANISOTROPY = 8;
 
-function leatherMaps() {
-  const W = 512, H = 128;
-  const c = document.createElement('canvas'); c.width = W; c.height = H;
-  const g = c.getContext('2d');
-  g.fillStyle = '#c98a30'; g.fillRect(0, 0, W, H);
-  const r = rng(5);
-  for (let k = 0; k < 2600; k++) { // pebbled grain tone
-    g.fillStyle = `rgba(${r() < 0.5 ? '90,50,10' : '255,220,150'},${0.04 + r() * 0.05})`;
-    g.beginPath(); g.arc(r() * W, r() * H, 1 + r() * 3, 0, Math.PI * 2); g.fill();
-  }
-  const edge = g.createLinearGradient(0, 0, 0, H); // burnished edges darker
-  edge.addColorStop(0, 'rgba(70,35,10,.75)'); edge.addColorStop(0.07, 'rgba(70,35,10,0)');
-  edge.addColorStop(0.93, 'rgba(70,35,10,0)'); edge.addColorStop(1, 'rgba(70,35,10,.75)');
-  g.fillStyle = edge; g.fillRect(0, 0, W, H);
-  for (const y of [H * 0.17, H * 0.83]) for (let k = 0; k < 8; k++) { // saddle stitches
-    const x = (k + 0.5) * (W / 8);
-    g.strokeStyle = 'rgba(60,30,10,.35)'; g.lineWidth = 7; g.lineCap = 'round';
-    g.beginPath(); g.moveTo(x - 17, y + 1.5); g.lineTo(x + 17, y + 1.5); g.stroke();
-    g.strokeStyle = '#f1e4c8'; g.lineWidth = 5;
-    g.beginPath(); g.moveTo(x - 16, y); g.lineTo(x + 16, y); g.stroke();
-  }
-  const map = canvasTexture(c);
-  map.wrapS = THREE.RepeatWrapping;
-  const S = 256, grain = fbmField(S, 48, 3, 91, 0.6);
-  const normal = normalFromHeight(grain, S, 4);
-  return { map, normal };
+async function loadMaps() {
+  const tex = (f, o) => loadTexture(baked(f), { repeat: true, anisotropy: TEXTURE_ANISOTROPY, ...o });
+  const [brassRough, brassNormal, leather, leatherNormal, amp] = await Promise.all([
+    tex('brass-rough.png'), tex('brass-normal.png'), tex('leather.png', { srgb: true, flipY: true }), tex('leather-normal.png'),
+    fetch(baked('key-amp.json')).then((r) => r.json()),
+  ]);
+  leather.wrapT = THREE.ClampToEdgeWrapping; // bands run along the strap only
+  return { brassRough, brassNormal, leather, leatherNormal, amp };
 }
 
 // ---------- geometry ----------
-function bowGeometry() {
+function bowGeometry(amp) {
   const pts = [];
   for (let k = 0; k < 220; k++) {
     const t = (k / 220) * Math.PI * 2;
@@ -62,19 +40,12 @@ function bowGeometry() {
     pts.push(new THREE.Vector2(Math.cos(t) * r, Math.sin(t) * r));
   }
   const shape = new THREE.Shape(pts);
-  for (const a of [90, 210, 330]) {
-    const rad = (a * Math.PI) / 180, hole = new THREE.Path();
-    hole.absarc(Math.cos(rad) * 0.92, Math.sin(rad) * 0.92, a === 90 ? 0.3 : 0.24, 0, Math.PI * 2, true);
-    shape.holes.push(hole);
-  }
-  const quat = [];
-  for (let k = 0; k < 96; k++) {
-    const t = (k / 96) * Math.PI * 2, r = 0.3 + 0.1 * Math.cos(4 * t + Math.PI / 4);
-    quat.push(new THREE.Vector2(Math.cos(t) * r, Math.sin(t) * r));
-  }
-  shape.holes.push(new THREE.Path(quat.reverse()));
+  // The brand ampersand cut clean through; its counter stays as a solid island.
+  const path = (p) => p.map(([x, y]) => new THREE.Vector2(x, y));
+  shape.holes.push(new THREE.Path(path(amp.hole)));
+  const islands = amp.islands.map((p) => new THREE.Shape(path(p)));
   const depth = 0.3;
-  const geo = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: true, bevelThickness: 0.07, bevelSize: 0.06, bevelSegments: 4, curveSegments: 24 });
+  const geo = new THREE.ExtrudeGeometry([shape, ...islands], { depth, bevelEnabled: true, bevelThickness: 0.07, bevelSize: 0.06, bevelSegments: 4, curveSegments: 24 });
   geo.translate(0, 0, -depth / 2);
   return geo;
 }
@@ -172,17 +143,10 @@ function rosetteGeometry() {
 
 // ---------- module ----------
 export function mount(container, { reducedMotion = false } = {}) {
-  const stage = createStage(container, { reducedMotion, onFrame: frame, onResize: fit });
-  const { renderer } = stage;
-  renderer.toneMappingExposure = 1.0;
+  const stage = createStage(container, { reducedMotion, setup: (r) => { r.toneMappingExposure = 1.0; }, onFrame: frame, onResize: fit });
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(24, 1, 5, 200);
   stage.scene = scene; stage.camera = camera;
-
-  const env = warmEnvironment(renderer, { panel: 0xfff0d8, wall: 0x9c7f70 });
-  stage.disposables.push(env);
-  scene.environment = env.texture;
-  scene.environmentIntensity = 1.0;
 
   const key = new THREE.DirectionalLight(0xffcf96, 2.6);
   key.position.set(-16, 20, 28);
@@ -195,43 +159,60 @@ export function mount(container, { reducedMotion = false } = {}) {
   fill.position.set(18, 4, 10);
   scene.add(key, fill, new THREE.HemisphereLight(0xfff1dc, 0x3a2236, 0.25));
 
-  const bm = brassMaps(), lm = leatherMaps();
-  const brass = new THREE.MeshPhysicalMaterial({ color: 0xe8c374, metalness: 1, roughness: 1, roughnessMap: bm.rough, normalMap: bm.normal, normalScale: new THREE.Vector2(0.05, 0.05) });
-  const brassBright = brass.clone(); brassBright.roughness = 0.75; brassBright.color.set(0xe2bd72);
-  const leather = new THREE.MeshPhysicalMaterial({ color: 0xffffff, map: lm.map, normalMap: lm.normal, normalScale: new THREE.Vector2(0.35, 0.35), roughness: 0.5, sheen: 0.4, sheenColor: 0xffd9a0, sheenRoughness: 0.6, clearcoat: 0.15, clearcoatRoughness: 0.5 });
+  // Pendulum chain: fob -> split ring -> jump ring -> key. Meshes are added by build().
+  const root = new THREE.Group(); scene.add(root);
+  const fob = new THREE.Group(); fob.position.set(0, 0, RAIL_Z); root.add(fob);
+  const ringPivot = new THREE.Group(); ringPivot.position.set(0, -FOB_LEN, 0); fob.add(ringPivot);
+  const jumpPivot = new THREE.Group(); jumpPivot.position.y = -2 * RING_R; ringPivot.add(jumpPivot);
+  const keyPivot = new THREE.Group(); keyPivot.position.y = -2 * JUMP_R + RING_WIRE; jumpPivot.add(keyPivot);
+  const keyBody = new THREE.Group(); keyBody.position.y = -0.92 - (0.3 - JUMP_WIRE); keyPivot.add(keyBody);
+  let built = false;
 
   const mesh = (geo, mat, parent) => { const m = new THREE.Mesh(geo, mat); m.castShadow = true; m.receiveShadow = true; parent.add(m); return m; };
 
-  // Wall: shadow catcher only, so the key's shadow falls on the page colour.
-  const wall = new THREE.Mesh(new THREE.PlaneGeometry(80, 80), new THREE.ShadowMaterial({ color: 0x24101f, opacity: 0.32 }));
-  wall.receiveShadow = true;
-  wall.position.set(0, -8, 0);
-  scene.add(wall);
+  // Everything heavy, one queued step each: environment, then each part's geometry, then uploads,
+  // compile and the first frame (stage.prepare).
+  async function build() {
+    const maps = await loadMaps();
+    const env = await warmEnvironment(stage, { panel: 0xfff0d8, wall: 0x9c7f70 });
+    stage.disposables.push(env);
+    scene.environment = env.texture;
+    scene.environmentIntensity = 1.0;
 
-  // Brass rail on two posts.
-  const root = new THREE.Group(); scene.add(root);
-  const rod = mesh(new THREE.CylinderGeometry(ROD_R, ROD_R, 6.4, 32), brass, root); rod.rotation.z = Math.PI / 2; rod.position.set(0, 0, RAIL_Z);
-  for (const x of [-3.2, 3.2]) {
-    const cap = mesh(new THREE.SphereGeometry(0.3, 32, 16), brass, root); cap.position.set(x * 1.02, 0, RAIL_Z);
-    const post = mesh(new THREE.CylinderGeometry(0.16, 0.2, RAIL_Z, 24), brass, root); post.rotation.x = Math.PI / 2; post.position.set(x * 0.85, 0, RAIL_Z / 2);
-    const ros = mesh(rosetteGeometry(), brass, root); ros.position.set(x * 0.85, 0, 0);
+    const brass = new THREE.MeshPhysicalMaterial({ color: 0xe8c374, metalness: 1, roughness: 1, roughnessMap: maps.brassRough, normalMap: maps.brassNormal, normalScale: new THREE.Vector2(0.05, 0.05) });
+    const brassBright = brass.clone(); brassBright.roughness = 0.75; brassBright.color.set(0xe2bd72);
+    const leather = new THREE.MeshPhysicalMaterial({ color: 0xffffff, map: maps.leather, normalMap: maps.leatherNormal, normalScale: new THREE.Vector2(0.35, 0.35), roughness: 0.5, sheen: 0.4, sheenColor: 0xffd9a0, sheenRoughness: 0.6, clearcoat: 0.15, clearcoatRoughness: 0.5 });
+
+    await stage.job('key rail', () => {
+      // Wall: shadow catcher only, so the key's shadow falls on the page colour.
+      const wall = new THREE.Mesh(new THREE.PlaneGeometry(80, 80), new THREE.ShadowMaterial({ color: 0x24101f, opacity: 0.32 }));
+      wall.receiveShadow = true;
+      wall.position.set(0, -8, 0);
+      scene.add(wall);
+      // Brass rail on two posts.
+      const rod = mesh(new THREE.CylinderGeometry(ROD_R, ROD_R, 6.4, 32), brass, root); rod.rotation.z = Math.PI / 2; rod.position.set(0, 0, RAIL_Z);
+      for (const x of [-3.2, 3.2]) {
+        const cap = mesh(new THREE.SphereGeometry(0.3, 32, 16), brass, root); cap.position.set(x * 1.02, 0, RAIL_Z);
+        const post = mesh(new THREE.CylinderGeometry(0.16, 0.2, RAIL_Z, 24), brass, root); post.rotation.x = Math.PI / 2; post.position.set(x * 0.85, 0, RAIL_Z / 2);
+        const ros = mesh(rosetteGeometry(), brass, root); ros.position.set(x * 0.85, 0, 0);
+      }
+    });
+    await stage.job('key fob', () => {
+      mesh(fobGeometry(), leather, fob);
+      const rivetGeo = new THREE.SphereGeometry(0.2, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2);
+      for (const s of [1, -1]) { const r = mesh(rivetGeo, brassBright, fob); r.rotation.x = s * Math.PI / 2; r.position.set(0, RIVET_Y, s * (0.075 + STRAP_T / 2)); r.scale.set(1, 0.5, 1); }
+    });
+    await stage.job('key rings', () => {
+      const ring = mesh(splitRingGeometry(), brass, ringPivot); ring.position.y = -RING_R;
+      const jump = mesh(jumpRingGeometry(), brass, jumpPivot); jump.position.y = -JUMP_R + RING_WIRE;
+    });
+    await stage.job('key bow', () => mesh(bowGeometry(maps.amp), brass, keyBody));
+    await stage.job('key shaft', () => { mesh(shaftGeometry(), brass, keyBody); mesh(bitGeometry(), brass, keyBody); });
+    built = true;
+    await stage.prepare([maps.brassRough, maps.brassNormal, maps.leather, maps.leatherNormal]);
   }
-
-  // Pendulum chain: fob -> split ring -> jump ring -> key.
-  const fob = new THREE.Group(); fob.position.set(0, 0, RAIL_Z); root.add(fob);
-  mesh(fobGeometry(), leather, fob);
-  const rivetGeo = new THREE.SphereGeometry(0.2, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2);
-  for (const s of [1, -1]) { const r = mesh(rivetGeo, brassBright, fob); r.rotation.x = s * Math.PI / 2; r.position.set(0, RIVET_Y, s * (0.075 + STRAP_T / 2)); r.scale.set(1, 0.5, 1); }
-
-  const ringPivot = new THREE.Group(); ringPivot.position.set(0, -FOB_LEN, 0); fob.add(ringPivot);
-  const ring = mesh(splitRingGeometry(), brass, ringPivot); ring.position.y = -RING_R;
-  const jumpPivot = new THREE.Group(); jumpPivot.position.y = -2 * RING_R; ringPivot.add(jumpPivot);
-  const jump = mesh(jumpRingGeometry(), brass, jumpPivot); jump.position.y = -JUMP_R + RING_WIRE;
-  const keyPivot = new THREE.Group(); keyPivot.position.y = -2 * JUMP_R + RING_WIRE; jumpPivot.add(keyPivot);
-  const keyBody = new THREE.Group(); keyBody.position.y = -0.92 - (0.3 - JUMP_WIRE); keyPivot.add(keyBody);
-  mesh(bowGeometry(), brass, keyBody);
-  mesh(shaftGeometry(), brass, keyBody);
-  mesh(bitGeometry(), brass, keyBody);
+  // Resolves once the first frame is drawn, so the page can swap its still image for the canvas then.
+  const ready = build().then(() => true, (err) => { if (!stage.isAbort(err)) console.error('key: failed to load', err); return false; });
 
   // ---------- physics state: per swing plane (z: side to side, x: toward the wall) ----------
   const L = [FOB_LEN, 2 * RING_R, 4.6];
@@ -281,6 +262,7 @@ export function mount(container, { reducedMotion = false } = {}) {
   let camDist = 60, rest = null;
   const parallax = new THREE.Vector2(), parallaxTarget = new THREE.Vector2();
   function fit(w, h) {
+    if (!built) return;
     const aspect = w / h, tan = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
     if (!rest) { root.updateMatrixWorld(true); rest = new THREE.Box3().setFromObject(root); }
     const contentH = rest.max.y - rest.min.y;
@@ -353,6 +335,7 @@ export function mount(container, { reducedMotion = false } = {}) {
     },
     setProgress() {},
     poke() { impulse(1.6, 0.5); },
+    ready,
     _tick: (dt) => stage.tick(dt),
   };
 }
