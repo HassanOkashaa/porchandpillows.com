@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net 'sha256-gBfYh9biywEa66JQ3zsEhHhxHMPedufMa4XbYKPrmak=' 'sha256-PsqdtAApUXemvvVlQRykAahvVv1OxLFeDtEZDMlsf2o=' 'sha256-IRCUamOuSnuxHarVC/ZTQ6JTjSKPfC/Jl/yTXGL5e7M=' 'sha256-SZsdz/4SsyJayFDFQ+KBFlhijb5LXEQypycTjYPMtmo='; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://cdn.jsdelivr.net; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net 'sha256-gBfYh9biywEa66JQ3zsEhHhxHMPedufMa4XbYKPrmak=' 'sha256-PsqdtAApUXemvvVlQRykAahvVv1OxLFeDtEZDMlsf2o=' 'sha256-IRCUamOuSnuxHarVC/ZTQ6JTjSKPfC/Jl/yTXGL5e7M=' 'sha256-FTn+u4kj5Vd28uZ+q+OjSQCa2xCDgcWEDombCuOTUpU='; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://cdn.jsdelivr.net; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Porch &amp; Pillows · Good Nights, across Egypt</title>
@@ -587,10 +587,11 @@ h1, h2, h3 { font-weight: 400; color: var(--color-ink); font-variant-numeric: li
   // 3D: load each model when it nears the screen, only with WebGL and motion; the still stays if anything fails
   const webgl = (() => { try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch (e) { return false; } })();
   if (webgl && !RM) {
-    const near = new IntersectionObserver((es) => es.forEach(async (e) => {
-      if (!e.isIntersecting) return;
-      near.unobserve(e.target);
-      const el = e.target;
+    // Mount each scene once, before it is needed: the hero now, the rest one by one in idle time after load,
+    // so shader compiles and texture uploads never land mid-scroll. Nearing the screen first still mounts it.
+    const started = new Set();
+    const mountObj = async (el) => {
+      if (started.has(el)) return; started.add(el); near.unobserve(el);
       try {
         const mod = await import('./3d/' + el.dataset['3d'] + '.js');
         const opts = el.dataset.opts ? JSON.parse(el.dataset.opts) : {};
@@ -599,8 +600,13 @@ h1, h2, h3 { font-weight: 400; color: var(--color-ink); font-variant-numeric: li
         mounted.set(el, inst || {}); el.classList.add('live');
         if (inst && inst.poke) el.addEventListener('pointerdown', () => inst.poke());
       } catch (err) { console.info('3D model not loaded, still image kept:', el.dataset['3d']); }
-    }), { rootMargin: '400px 0px' });
+    };
+    const near = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) mountObj(e.target); }), { rootMargin: '400px 0px' });
     objs.forEach((o) => near.observe(o));
+    const idle = (fn) => (window.requestIdleCallback ? requestIdleCallback(fn, { timeout: 2500 }) : setTimeout(fn, 600));
+    const queue = objs.slice();
+    const next = () => { const el = queue.shift(); if (el) mountObj(el).then(() => idle(next)); };
+    if (document.readyState === 'complete') idle(next); else addEventListener('load', () => idle(next), { once: true });
   }
 
   const EMBER = 0.81; // the lantern goes out over 0.55 to 0.85; stopping at 0.81 keeps about 12% of the flame
