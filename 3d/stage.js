@@ -3,11 +3,11 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
-const DPR_CAP = 2;
+const DPR_CAP = 1.5; // full-bleed canvases: 2x costs 78% more pixels for little visible gain
 const MAX_DT = 1 / 20; // clamp after a pause so physics never explodes
 
-export function createStage(container, { reducedMotion = false, alpha = true, onFrame, onResize } = {}) {
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha, powerPreference: 'high-performance' });
+export function createStage(container, { reducedMotion = false, alpha = true, antialias = true, onFrame, onResize } = {}) {
+  const renderer = new THREE.WebGLRenderer({ antialias, alpha, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, DPR_CAP));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;

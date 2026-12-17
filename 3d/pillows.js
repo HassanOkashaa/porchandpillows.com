@@ -92,7 +92,7 @@ void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(
 
 const fragment = /* glsl */`
 uniform sampler2D uPhoto, uMaps;
-uniform float uTime, uAspect, uBreathOn;
+uniform float uTime, uAspect, uBreathOn, uDim;
 uniform vec2 uCentre[2], uBase[2], uHalf[2];
 uniform float uBreathAmp[2], uBreathRate[2], uBreathPhase[2], uSquash[2];
 uniform vec2 uDentC; uniform float uDentA, uDentR; uniform int uDentOn; // uDentOn: which pillow, -1 none
@@ -148,6 +148,7 @@ void main() {
   // A breath catches a little more light on the dome; a squash darkens it slightly.
   c.rgb *= 1.0 + (bM * 3.0 - uSquash[0] * 0.05) * m.g + (bP * 3.0 - uSquash[1] * 0.05) * m.b;
 
+  c.rgb *= 1.0 - uDim; // scroll-out darkening, drawn here instead of a full-screen overlay
   gl_FragColor = vec4(c.rgb, edgeFade());
   #include <colorspace_fragment>
 }`;
@@ -164,7 +165,7 @@ export function mount(container, { reducedMotion = false, ...opts } = {}) {
   const dent = { a: 0, v: 0, target: 0, which: -1, c: new THREE.Vector2(0.6, 0.5), tc: new THREE.Vector2(0.6, 0.5) };
   let maps = null, rig = null, acc = 0, disposed = false;
 
-  const stage = createStage(container, { reducedMotion, onFrame: frame, onResize: fit });
+  const stage = createStage(container, { reducedMotion, onFrame: frame, onResize: fit, antialias: false });
   const { renderer } = stage;
   renderer.toneMapping = THREE.NoToneMapping;
   renderer.shadowMap.enabled = false;
@@ -174,7 +175,7 @@ export function mount(container, { reducedMotion = false, ...opts } = {}) {
 
   const v2 = () => [new THREE.Vector2(), new THREE.Vector2()];
   const uniforms = {
-    uPhoto: { value: null }, uMaps: { value: null }, uTime: { value: 0 }, uAspect: { value: 1 },
+    uPhoto: { value: null }, uMaps: { value: null }, uTime: { value: 0 }, uAspect: { value: 1 }, uDim: { value: 0 },
     uBreathOn: { value: reducedMotion ? 0 : 1 },
     uCentre: { value: v2() }, uBase: { value: v2() }, uHalf: { value: v2() },
     uBreathAmp: { value: BREATH.amp }, uBreathRate: { value: BREATH.rate }, uBreathPhase: { value: BREATH.phase },
@@ -272,6 +273,7 @@ export function mount(container, { reducedMotion = false, ...opts } = {}) {
       stage.dispose();
     },
     setProgress() {},
+    setDim(x) { if (uniforms.uDim.value !== x) { uniforms.uDim.value = x; stage.invalidate(); } },
     // Press the marigold pillow briefly, as a tap would.
     poke() {
       if (reducedMotion || !maps) return;

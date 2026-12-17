@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net 'sha256-gBfYh9biywEa66JQ3zsEhHhxHMPedufMa4XbYKPrmak=' 'sha256-PsqdtAApUXemvvVlQRykAahvVv1OxLFeDtEZDMlsf2o=' 'sha256-IRCUamOuSnuxHarVC/ZTQ6JTjSKPfC/Jl/yTXGL5e7M=' 'sha256-KfsRUklWHfd8BZwo3KuHu8tMBGWYC9MmYJymLqdSSY4='; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://cdn.jsdelivr.net; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net 'sha256-gBfYh9biywEa66JQ3zsEhHhxHMPedufMa4XbYKPrmak=' 'sha256-PsqdtAApUXemvvVlQRykAahvVv1OxLFeDtEZDMlsf2o=' 'sha256-IRCUamOuSnuxHarVC/ZTQ6JTjSKPfC/Jl/yTXGL5e7M=' 'sha256-SZsdz/4SsyJayFDFQ+KBFlhijb5LXEQypycTjYPMtmo='; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://cdn.jsdelivr.net; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Porch &amp; Pillows · Good Nights, across Egypt</title>
@@ -159,8 +159,7 @@ h1, h2, h3 { font-weight: 400; color: var(--color-ink); font-variant-numeric: li
 .roll:hover span, .roll:focus-visible span { transform: translateY(-100%); }
 
 /* grain */
-.grain { position: fixed; inset: -50%; z-index: 700; pointer-events: none; background: url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%27220%27%20height%3D%27220%27%3E%3Cfilter%20id%3D%27g%27%3E%3CfeTurbulence%20type%3D%27fractalNoise%27%20baseFrequency%3D%270.9%27%20numOctaves%3D%272%27%20stitchTiles%3D%27stitch%27%2F%3E%3CfeColorMatrix%20values%3D%270%200%200%200%200.2%200%200%200%200%200.12%200%200%200%200%200.2%200%200%200%200.6%200%27%2F%3E%3C%2Ffilter%3E%3Crect%20width%3D%27220%27%20height%3D%27220%27%20filter%3D%27url%28%23g%29%27%2F%3E%3C%2Fsvg%3E") 0 0 / 220px; opacity: 0.06; }
-@media (prefers-reduced-motion: no-preference) { .grain { animation: grain 1s steps(4) infinite; } }
+.grain { position: fixed; inset: 0; z-index: 700; pointer-events: none; background: url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%27220%27%20height%3D%27220%27%3E%3Cfilter%20id%3D%27g%27%3E%3CfeTurbulence%20type%3D%27fractalNoise%27%20baseFrequency%3D%270.9%27%20numOctaves%3D%272%27%20stitchTiles%3D%27stitch%27%2F%3E%3CfeColorMatrix%20values%3D%270%200%200%200%200.2%200%200%200%200%200.12%200%200%200%200%200.2%200%200%200%200.6%200%27%2F%3E%3C%2Ffilter%3E%3Crect%20width%3D%27220%27%20height%3D%27220%27%20filter%3D%27url%28%23g%29%27%2F%3E%3C%2Fsvg%3E") 0 0 / 220px; opacity: 0.06; }
 @keyframes grain { 0% { transform: translate(0, 0); } 25% { transform: translate(-3%, 2%); } 50% { transform: translate(2%, -3%); } 75% { transform: translate(-2%, -1%); } }
 
 /* intro: the wordmark draws in, then the curtain lifts; once per session */
@@ -171,11 +170,11 @@ h1, h2, h3 { font-weight: 400; color: var(--color-ink); font-variant-numeric: li
 @keyframes curtain { to { transform: translateY(-100%); } }
 
 /* the marigold light: a bright core and a warm falloff that lights what it passes */
-.lamp { position: fixed; inset: 0; z-index: 690; pointer-events: none; overflow: hidden; mix-blend-mode: screen; opacity: 0; transition: opacity var(--d-m) var(--e-out); }
+.lamp { position: fixed; inset: 0; z-index: 690; pointer-events: none; overflow: hidden; opacity: 0; transition: opacity var(--d-m) var(--e-out); }
 .lamp.on { opacity: 1; }
-.lamp--soft { mix-blend-mode: soft-light; }
+.lamp--soft { display: none; }
 .lamp--soft .lamp__glow { opacity: var(--li2, 0); }
-.lamp__glow { position: absolute; top: 0; left: 0; width: 1200px; height: 1200px; margin: -600px 0 0 -600px; border-radius: 50%; opacity: var(--li, 0.3); will-change: transform, opacity;
+.lamp__glow { position: absolute; top: 0; left: 0; width: 900px; height: 900px; margin: -450px 0 0 -450px; border-radius: 50%; opacity: calc(var(--li, 0.3) * 0.75); will-change: transform, opacity;
   background: radial-gradient(circle closest-side, oklch(84% 0.15 80 / 0.9) 0%, oklch(80% 0.145 77 / 0.62) 6%, oklch(77% 0.14 74 / 0.42) 13%, oklch(74% 0.13 71 / 0.27) 22%, oklch(71% 0.12 69 / 0.16) 33%, oklch(68% 0.11 67 / 0.085) 46%, oklch(66% 0.1 66 / 0.04) 60%, oklch(64% 0.09 65 / 0.015) 76%, oklch(62% 0.08 64 / 0) 100%); }
 .lamp__core { position: fixed; top: 0; left: 0; z-index: 820; width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; border-radius: 50%; pointer-events: none; opacity: 0; background: oklch(90% 0.13 84); box-shadow: 0 0 0 1.5px oklch(28.9% 0.049 327), 0 0 0 2.5px oklch(97% 0.015 84), 0 0 10px 3px oklch(78.6% 0.126 78.7 / 0.5); transition: opacity var(--d-s); will-change: transform; }
 .lamp-on .lamp__core { opacity: 1; }
@@ -183,7 +182,7 @@ h1, h2, h3 { font-weight: 400; color: var(--color-ink); font-variant-numeric: li
 
 /* headlines lit by the lamp: a soft shadow copy thrown away from the light */
 .lit { position: relative; isolation: isolate; }
-.lit::before { content: attr(data-shadow); position: absolute; inset: 0; z-index: -1; color: var(--shadow, oklch(29% 0.05 327 / 0.22)); filter: blur(7px); transform: translate3d(var(--sx, 0px), var(--sy, 0px), 0); pointer-events: none; opacity: var(--so, 0); transition: opacity var(--d-m) var(--e-out); }
+.lit::before { content: attr(data-shadow); position: absolute; inset: 0; z-index: -1; will-change: transform, opacity; color: var(--shadow, oklch(29% 0.05 327 / 0.22)); filter: blur(7px); transform: translate3d(var(--sx, 0px), var(--sy, 0px), 0); pointer-events: none; opacity: var(--so, 0); transition: opacity var(--d-m) var(--e-out); }
 [data-tone="dark"] .lit { --shadow: oklch(10% 0.03 327 / 0.85); }
 
 /* the light is the cursor on fine pointers; the caret stays in fields */
@@ -194,11 +193,11 @@ h1, h2, h3 { font-weight: 400; color: var(--color-ink); font-variant-numeric: li
 
 /* nav, with the moon phase as the scroll progress */
 .nav { position: fixed; inset: 0 0 auto 0; z-index: 670; color: var(--color-on-ink); transition: color 400ms, background-color 400ms, transform 500ms var(--e-out); }
-.nav.solid { -webkit-backdrop-filter: blur(14px) saturate(1.2); backdrop-filter: blur(14px) saturate(1.2); }
+
 .nav.away { transform: translateY(-100%); }
 .nav[data-on="light"] { color: var(--color-ink); }
-.nav.solid[data-on="light"] { background: oklch(96% 0.018 84 / 0.88); }
-.nav.solid[data-on="dark"] { background: oklch(28.9% 0.049 327 / 0.88); }
+.nav.solid[data-on="light"] { background: oklch(96% 0.018 84 / 0.96); }
+.nav.solid[data-on="dark"] { background: oklch(28.9% 0.049 327 / 0.96); }
 .nav__in { display: flex; align-items: center; justify-content: space-between; gap: var(--space-lg); min-height: 76px; }
 .brand { display: flex; align-items: center; gap: var(--space-md); color: inherit; }
 .brand .wm { display: block; width: 176px; }
@@ -255,6 +254,7 @@ h1, h2, h3 { font-weight: 400; color: var(--color-ink); font-variant-numeric: li
               linear-gradient(0deg, oklch(20% 0.035 327 / 0.6) 0%, oklch(20% 0.035 327 / 0.18) 22%, transparent 40%),
               linear-gradient(180deg, oklch(20% 0.035 327 / 0.45) 0%, transparent 18%); }
 .hero__dim { position: absolute; inset: 0; pointer-events: none; background: oklch(14% 0.03 327); opacity: var(--hd, 0); }
+.hero__scene:has(.obj.live) .hero__dim { display: none; }
 .hero__copy { pointer-events: none; position: relative; z-index: 1; padding-block: 120px 96px; opacity: calc(1 - var(--hp, 0) * 1.4); transform: translate3d(0, calc(var(--hp, 0) * -60px), 0); }
 .hero__copy a, .hero__copy button { pointer-events: auto; }
 .hero .eyebrow { color: var(--color-on-ink-2); }
@@ -553,7 +553,7 @@ h1, h2, h3 { font-weight: 400; color: var(--color-ink); font-variant-numeric: li
   const spring = (k, d, x = 0) => ({ x, v: 0, t: x, k, d, step() { this.v += (this.t - this.x) * this.k; this.v *= 1 - this.d; this.x += this.v; return this.x; } });
   const root = document.documentElement, nav = $('.nav'), phase = $('.phase path');
   const tones = $$('[data-tone]'), chapters = $('[data-chapters]'), track = $('.track'), chImgs = $$('.chapter__img img'), countCol = $('.count__col');
-  const hero = $('[data-hero]'), heroScene = $('.hero__scene'), night = $('[data-night]'), mq = $('.marquee__track');
+  const hero = $('[data-hero]'), heroScene = $('.hero__scene'), heroObj = $('.hero__scene .obj'), night = $('[data-night]'), mq = $('.marquee__track');
   const objs = $$('[data-3d]'), lantern = $('[data-3d=lantern]'), nightH = $('.night h2'), nightPin = $('.night__pin'), mounted = new Map(), draws = $$('[data-draw]');
 
   // headlines: split into masked lines, keep a shadow copy for the lamp
@@ -624,7 +624,7 @@ h1, h2, h3 { font-weight: 400; color: var(--color-ink); font-variant-numeric: li
     if (RM) return;
     const hp = clamp(y / Math.max(1, hr.height));
     hero.style.setProperty('--hp', hp.toFixed(3));
-    if (hp < 1) { heroScene.style.setProperty('--hy', (y * 0.45).toFixed(1) + 'px'); heroScene.style.setProperty('--hs', (1 + hp * 0.06).toFixed(4)); heroScene.style.setProperty('--hd', (hp * 0.55).toFixed(3)); }
+    if (hp < 1) { heroScene.style.setProperty('--hy', (y * 0.45).toFixed(1) + 'px'); heroScene.style.setProperty('--hs', (1 + hp * 0.06).toFixed(4)); heroScene.style.setProperty('--hd', (hp * 0.55).toFixed(3)); const pi = mounted.get(heroObj); if (pi && pi.setDim) pi.setDim(hp * 0.55); }
     S.vel += y - S.lastY; if (y !== S.lastY) S.dir = y > S.lastY ? 1 : -1; S.lastY = y;
     S.chp = clamp(-cr.top / Math.max(1, cr.height - vh));
     if (innerWidth > 960) {

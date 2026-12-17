@@ -130,7 +130,7 @@ export function mount(container, { reducedMotion = false, alpha = true, ...opts 
   let progress = reducedMotion ? REDUCED_MOTION_P : 0, target = progress, glow = 0;
   const flickerNoise = [noise1(31), noise1(47), noise1(59)];
 
-  const stage = createStage(container, { reducedMotion, alpha, onFrame: frame, onResize: fit });
+  const stage = createStage(container, { reducedMotion, alpha, onFrame: frame, onResize: fit, antialias: false });
   const { renderer } = stage;
   renderer.toneMapping = THREE.NoToneMapping;
   renderer.shadowMap.enabled = false;
